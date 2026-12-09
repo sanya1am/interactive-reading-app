@@ -51,6 +51,74 @@ class _ReaderViewState extends State<_ReaderView> {
   EpubSource? _epubSource;
   String? _epubSourcePath;
 
+  static const _translationHintKey = 'reader_translation_hint_seen';
+  bool _showTranslationHint =
+      !(sl.preferences.getBool(_translationHintKey) ?? false);
+  bool _selectionAtBottom = false;
+  String? _sentence;
+  String? _sentenceMessage;
+  bool _findingSentence = false;
+  int _selectionVersion = 0;
+
+  void _dismissTranslationHint() {
+    if (!_showTranslationHint) return;
+    setState(() => _showTranslationHint = false);
+    unawaited(sl.preferences.setBool(_translationHintKey, true));
+  }
+
+  void _resetSentence() {
+    _selectionVersion++;
+    _sentence = null;
+    _sentenceMessage = null;
+    _findingSentence = false;
+  }
+
+  Future<void> _selectSentence(String selection) async {
+    final version = _selectionVersion;
+    setState(() {
+      _findingSentence = true;
+      _sentenceMessage = null;
+    });
+
+    String? sentence;
+    try {
+      final page = await _epubController.extractCurrentPageText();
+      sentence = _sentenceContaining(page.text ?? '', selection);
+    } catch (_) {
+      // The manual selection remains available if page extraction fails.
+    }
+
+    if (!mounted || version != _selectionVersion) return;
+    setState(() {
+      _findingSentence = false;
+      _sentence = sentence;
+      if (sentence == null) {
+        _sentenceMessage = 'Не удалось определить предложение. Уточните выделение маркерами.';
+      }
+    });
+  }
+
+  String? _sentenceContaining(String page, String selection) {
+    final text = page.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final selected = selection.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (selected.isEmpty) return null;
+
+    final offset = text.indexOf(selected);
+    if (offset < 0 || text.indexOf(selected, offset + 1) >= 0) return null;
+
+    final boundary = RegExp(r'''[.!?…]+[»”"’')\]]*(?=\s|$)''');
+    var start = 0;
+    for (final end in boundary.allMatches(text)) {
+      if (end.end <= offset) {
+        start = end.end;
+        continue;
+      }
+      if (end.end < offset + selected.length) return null;
+      return text.substring(start, end.end).trim();
+    }
+    return null;
+  }
+
   bool _restoredByProgress = false;
   double _fontSize = 16;
 
@@ -145,14 +213,9 @@ class _ReaderViewState extends State<_ReaderView> {
 
   Future<void> _analyzeSelection(
       BuildContext context,
-      ReaderViewModel readerViewModel,
       ReaderDocument document,
+      String selectedText,
       ) async {
-    final selectedText = readerViewModel.selectedText?.trim();
-
-    if (selectedText == null || selectedText.isEmpty) {
-      return;
-    }
 
     String pageText = selectedText;
 
@@ -173,7 +236,7 @@ class _ReaderViewState extends State<_ReaderView> {
       pageText: pageText,
     );
 
-    if (!mounted) {
+    if (!context.mounted) {
       return;
     }
 
@@ -374,45 +437,11 @@ class _ReaderViewState extends State<_ReaderView> {
                   displaySettings: EpubDisplaySettings(
                     flow: EpubFlow.paginated,
                     spread: EpubSpread.none,
-                    snap: false,
+                    snap: true,
                     useSnapAnimationAndroid: false,
                     allowScriptedContent: false,
                   ),
-                  selectionContextMenu: EpubContextMenu(
-                    hideDefaultSystemItems: true,
-                    items: [
-                      EpubContextMenuItem(
-                        id: 1,
-                        title: 'Копировать',
-                        action: () {
-                          final text = viewModel.selectedText?.trim();
-
-                          if (text == null || text.isEmpty) {
-                            return;
-                          }
-
-                          Clipboard.setData(
-                            ClipboardData(text: text),
-                          );
-
-                          _epubController.clearSelection();
-                        },
-                      ),
-                      EpubContextMenuItem(
-                        id: 2,
-                        title: 'Перевести',
-                        action: () {
-                          unawaited(
-                            _analyzeSelection(
-                              context,
-                              viewModel,
-                              document,
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
+                  suppressNativeContextMenu: true,
                   onEpubLoaded: () {
                     viewModel.onViewerLoaded();
 
@@ -451,21 +480,57 @@ class _ReaderViewState extends State<_ReaderView> {
                       startCfi: location.startCfi,
                     );
                   },
-                  onTextSelected: (selection) {
-                    viewModel.onTextSelected(
-                      text: selection.selectedText,
-                      cfi: selection.selectionCfi,
-                    );
+                  onSelection: (text, cfi, rect, viewRect) {
+                    _dismissTranslationHint();
+                    setState(() {
+                      _resetSentence();
+                      _selectionAtBottom = rect.center.dy > viewRect.height / 2;
+                    });
+                    viewModel.onTextSelected(text: text, cfi: cfi);
                   },
-                  onDeselection: viewModel.clearSelection,
+                  onDeselection: () {
+                    setState(_resetSentence);
+                    viewModel.clearSelection();
+                  },
                   onLoadError: (error) {
                     viewModel.onViewerError(
                       error.toString(),
                     );
                   },
-                  clearSelectionOnPageChange: false,
+                  clearSelectionOnPageChange: true,
                 ),
               ),
+              if (viewModel.viewerLoaded && viewModel.selectedText != null)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  top: _selectionAtBottom ? 8 : null,
+                  bottom: _selectionAtBottom ? null : 8,
+                  child: _buildSelectionActions(context, viewModel, document),
+                ),
+              if (viewModel.viewerLoaded && _showTranslationHint)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 8,
+                  child: Material(
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(16),
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    child: ListTile(
+                      leading: const Icon(Icons.translate),
+                      title: const Text('Перевод с объяснением'),
+                      subtitle: const Text(
+                        'Нажмите и удерживайте слово, затем выберите «Перевести».',
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'Закрыть подсказку',
+                        onPressed: _dismissTranslationHint,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  ),
+                ),
               if (!viewModel.viewerLoaded)
                 const Positioned.fill(
                   child: ColoredBox(
@@ -485,6 +550,65 @@ class _ReaderViewState extends State<_ReaderView> {
           onNext: () => _epubController.next(),
         ),
       ],
+    );
+  }
+
+  Widget _buildSelectionActions(
+    BuildContext context,
+    ReaderViewModel viewModel,
+    ReaderDocument document,
+  ) {
+    final selection = viewModel.selectedText!;
+    final text = _sentence ?? selection;
+    return Material(
+      elevation: 4,
+      borderRadius: BorderRadius.circular(16),
+      color: Theme.of(context).colorScheme.surface,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_sentence != null)
+              Text(text, maxLines: 3, overflow: TextOverflow.ellipsis),
+            if (_sentenceMessage case final message?) Text(message),
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: _findingSentence
+                      ? null
+                      : () => unawaited(_analyzeSelection(context, document, text)),
+                  icon: const Icon(Icons.translate),
+                  label: const Text('Перевести'),
+                ),
+                TextButton(
+                  onPressed: _findingSentence
+                      ? null
+                      : _sentence == null
+                          ? () => unawaited(_selectSentence(selection))
+                          : () => setState(_resetSentence),
+                  child: Text(_sentence == null
+                      ? 'Всё предложение'
+                      : 'Исходный фрагмент'),
+                ),
+                IconButton(
+                  tooltip: 'Копировать',
+                  onPressed: _findingSentence
+                      ? null
+                      : () {
+                          unawaited(Clipboard.setData(ClipboardData(text: text)));
+                          _epubController.clearSelection();
+                        },
+                  icon: const Icon(Icons.content_copy),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

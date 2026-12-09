@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "861085448067",
+    "project_id": "ai-reader-dev-d1569",
+    "storage_bucket": "ai-reader-dev-d1569.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:861085448067:android:dd914a84df92c5061ea8b6",
+        "android_client_info": {
+          "package_name": "am.sanya.interactive_reading_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB0RbygFMkZaOTIvFFANy_YxbGv21-kOnA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
