@@ -24,9 +24,13 @@ class ApiFailure extends Failure {
   const ApiFailure(
       super.message, {
         this.statusCode,
+        this.code,
+        this.requestId,
         this.retryAfterSeconds,
       });
 
   final int? statusCode;
+  final String? code;
+  final String? requestId;
   final int? retryAfterSeconds;
 }
