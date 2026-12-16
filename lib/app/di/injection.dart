@@ -1,7 +1,16 @@
 import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/auth/guest_session_manager.dart';
+import '../../core/auth/guest_session_storage.dart';
 import '../../core/network/api_client.dart';
+import '../../core/security/app_check_service.dart';
+
+import '../../features/account/data/repositories/remote_account_repository.dart';
+import '../../features/account/domain/repositories/account_repository.dart';
+import '../../features/account/domain/usecases/account_actions.dart';
+import '../../features/account/presentation/viewmodels/account_view_model.dart';
 
 import '../../features/ai_analysis/data/datasources/ai_analysis_remote_datasource.dart';
 import '../../features/ai_analysis/data/repositories/ai_analysis_repository_impl.dart';
@@ -33,7 +42,17 @@ class ServiceLocator {
   ServiceLocator._();
 
   late final SharedPreferences preferences;
+  late final FlutterSecureStorage secureStorage;
 
+  final AppCheckService appCheckService = AppCheckService();
+
+  late final GuestSessionStorage
+  guestSessionStorage;
+
+  late final GuestSessionManager
+  guestSessionManager;
+
+  late final Dio rawDio;
   late final Dio dio;
 
   late final LibraryLocalDataSource
@@ -58,19 +77,24 @@ class ServiceLocator {
   aiAnalysisRepository;
 
   late final GetBooks getBooks;
-
   late final ImportBook importBook;
-
   late final DeleteBook deleteBook;
-
   late final SetFavorite setFavorite;
 
   late final UpdateReadingProgress
   updateReadingProgress;
 
   late final OpenBook openBook;
-
   late final AnalyzeText analyzeText;
+
+  late final AccountRepository _accountRepository = RemoteAccountRepository(
+    rawDio,
+    appCheckService,
+    secureStorage,
+  );
+
+  AccountViewModel createAccountViewModel({AccountRepository? repository}) =>
+      AccountViewModel(AccountActions(repository ?? _accountRepository));
 
   bool _initialized = false;
 
@@ -85,7 +109,33 @@ class ServiceLocator {
     await SharedPreferences
         .getInstance();
 
-    dio = ApiClient.create();
+    secureStorage =
+    const FlutterSecureStorage();
+
+    rawDio =
+        ApiClient.createRaw();
+
+    guestSessionStorage =
+        GuestSessionStorage(
+          secureStorage,
+        );
+
+    guestSessionManager =
+        GuestSessionManager(
+          rawDio: rawDio,
+          appCheckService:
+          appCheckService,
+          storage:
+          guestSessionStorage,
+        );
+
+    dio =
+        ApiClient.createAuthorized(
+          guestSessionManager:
+          guestSessionManager,
+          appCheckService:
+          appCheckService,
+        );
 
     libraryLocalDataSource =
         LibraryLocalDataSourceImpl(
@@ -184,7 +234,8 @@ class ServiceLocator {
   AiAnalysisViewModel
   createAiAnalysisViewModel() {
     return AiAnalysisViewModel(
-      analyzeText: analyzeText,
+      analyzeText:
+      analyzeText,
     );
   }
 }

@@ -55,8 +55,12 @@ class AiAnalysisRemoteDataSourceImpl
   Failure _mapDioException(
       DioException error,
       ) {
-    final statusCode =
-        error.response?.statusCode;
+    final cause = error.error;
+    if (cause is Failure) {
+      return cause;
+    }
+
+    final statusCode = error.response?.statusCode;
 
     final retryAfterSeconds =
     _parseRetryAfter(
@@ -68,6 +72,10 @@ class AiAnalysisRemoteDataSourceImpl
       error.response?.data,
     );
 
+    final problem = error.response?.data;
+    final code = problem is Map ? problem['code'] : null;
+    final requestId = problem is Map ? problem['requestId'] : null;
+
     if (statusCode != null) {
       switch (statusCode) {
         case 400:
@@ -75,6 +83,8 @@ class AiAnalysisRemoteDataSourceImpl
             serverDetail ??
                 'Некорректные данные запроса',
             statusCode: statusCode,
+            code: code is String ? code : null,
+            requestId: requestId is String ? requestId : null,
           );
 
         case 415:
@@ -82,6 +92,8 @@ class AiAnalysisRemoteDataSourceImpl
             serverDetail ??
                 'Сервер ожидает тело запроса в формате JSON',
             statusCode: statusCode,
+            code: code is String ? code : null,
+            requestId: requestId is String ? requestId : null,
           );
 
         case 429:
@@ -89,6 +101,8 @@ class AiAnalysisRemoteDataSourceImpl
             serverDetail ??
                 'Превышен лимит запросов',
             statusCode: statusCode,
+            code: code is String ? code : null,
+            requestId: requestId is String ? requestId : null,
             retryAfterSeconds:
             retryAfterSeconds,
           );
@@ -98,6 +112,8 @@ class AiAnalysisRemoteDataSourceImpl
             serverDetail ??
                 'Внутренняя ошибка сервера',
             statusCode: statusCode,
+            code: code is String ? code : null,
+            requestId: requestId is String ? requestId : null,
           );
 
         case 502:
@@ -105,6 +121,8 @@ class AiAnalysisRemoteDataSourceImpl
             serverDetail ??
                 'Модель вернула некорректный ответ',
             statusCode: statusCode,
+            code: code is String ? code : null,
+            requestId: requestId is String ? requestId : null,
           );
 
         case 503:
@@ -112,6 +130,8 @@ class AiAnalysisRemoteDataSourceImpl
             serverDetail ??
                 'LLM-провайдер временно недоступен',
             statusCode: statusCode,
+            code: code is String ? code : null,
+            requestId: requestId is String ? requestId : null,
           );
 
         default:
@@ -119,6 +139,8 @@ class AiAnalysisRemoteDataSourceImpl
             serverDetail ??
                 'Ошибка сервера ($statusCode)',
             statusCode: statusCode,
+            code: code is String ? code : null,
+            requestId: requestId is String ? requestId : null,
           );
       }
     }
