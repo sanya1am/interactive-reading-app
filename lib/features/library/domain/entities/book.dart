@@ -27,6 +27,16 @@ class Book {
 
   final bool isFavorite;
 
+  Book fromBeginning() => Book(
+    id: id,
+    title: title,
+    author: author,
+    filePath: filePath,
+    coverPath: coverPath,
+    importedAt: importedAt,
+    isFavorite: isFavorite,
+  );
+
   Book copyWith({
     String? id,
     String? title,

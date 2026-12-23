@@ -5,14 +5,17 @@ import '../../domain/repositories/library_repository.dart';
 import '../datasources/epub_file_datasource.dart';
 import '../datasources/library_local_datasource.dart';
 import '../models/book_model.dart';
+import 'library_sync.dart';
 
 class LibraryRepositoryImpl
     implements LibraryRepository {
   LibraryRepositoryImpl({
     required this.localDataSource,
+    required this.sync,
     required this.epubFileDataSource,
   });
 
+  final LibrarySync sync;
   final LibraryLocalDataSource localDataSource;
   final EpubFileDataSource epubFileDataSource;
 
@@ -177,6 +180,7 @@ class LibraryRepositoryImpl
         books,
       );
 
+      await sync.changed(books[index]);
       return const Success(null);
     } on Failure catch (failure) {
       return Error(failure);
@@ -229,6 +233,7 @@ class LibraryRepositoryImpl
         books,
       );
 
+      await sync.changed(books[index], favorite: true);
       return const Success(null);
     } on Failure catch (failure) {
       return Error(failure);

@@ -11,6 +11,44 @@ class AppTheme {
   static const muted = Color(0xFF777168);
   static const outline = Color(0xFFE5DDD0);
 
+  static ThemeData dark() {
+    final colors = ColorScheme.fromSeed(
+      seedColor: primary,
+      brightness: Brightness.dark,
+    ).copyWith(
+      primary: const Color(0xFFA6D7B7),
+      onPrimary: const Color(0xFF103724),
+      surface: const Color(0xFF202622),
+      onSurface: const Color(0xFFEDE9DE),
+      surfaceContainerLow: const Color(0xFF252C27),
+      surfaceContainerHighest: const Color(0xFF38433B),
+      outline: const Color(0xFF66756A),
+    );
+    const paper = Color(0xFF171C19);
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: colors,
+      scaffoldBackgroundColor: paper,
+      appBarTheme: AppBarTheme(
+        backgroundColor: paper,
+        foregroundColor: colors.onSurface,
+        surfaceTintColor: Colors.transparent,
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: colors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: colors.outlineVariant),
+        ),
+      ),
+      textTheme: light().textTheme.apply(
+        bodyColor: colors.onSurface,
+        displayColor: colors.onSurface,
+      ),
+    );
+  }
+
   static ThemeData light() {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: primary,

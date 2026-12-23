@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../app/strings.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../app/theme/app_theme.dart';
@@ -47,7 +48,7 @@ class _LibraryPageState
           .showSnackBar(
         SnackBar(
           content: Text(
-            viewModel.errorMessage!,
+            context.uiMessage(viewModel.errorMessage!),
           ),
         ),
       );
@@ -58,16 +59,32 @@ class _LibraryPageState
           .showSnackBar(
         SnackBar(
           content: Text(
-            'Добавлено: ${book.title}',
+            context.tr('Добавлено: {0}', [book.title]),
           ),
         ),
       );
     }
   }
 
-  Future<void> _openBook(
-      Book book,
-      ) async {
+  bool _opening = false;
+
+  Future<void> _openBook(Book book) async {
+    if (_opening) return;
+    _opening = true;
+    final library = context.read<LibraryViewModel>();
+    if (library.reading.linked(book)) {
+      try {
+        book = await library.syncBook(book, open: true)
+            .timeout(const Duration(seconds: 12));
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr('Открыта локальная копия. Проверьте синхронизацию в профиле.')),
+        ));
+      }
+    }
+    if (!mounted) return;
+    _opening = false;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) =>
@@ -93,11 +110,11 @@ class _LibraryPageState
       builder: (context) =>
           AlertDialog(
             title:
-            const Text(
-              'Удалить книгу?',
+            Text(
+              context.tr('Удалить книгу?'),
             ),
             content: Text(
-              '«${book.title}» будет удалена из библиотеки.',
+              context.tr('«{0}» будет удалена с устройства. История в аккаунте сохранится.', [book.title]),
             ),
             actions: [
               TextButton(
@@ -107,8 +124,8 @@ class _LibraryPageState
                       false,
                     ),
                 child:
-                const Text(
-                  'Отмена',
+                Text(
+                  context.tr('Отмена'),
                 ),
               ),
               FilledButton(
@@ -118,8 +135,8 @@ class _LibraryPageState
                       true,
                     ),
                 child:
-                const Text(
-                  'Удалить',
+                Text(
+                  context.tr('Удалить'),
                 ),
               ),
             ],
@@ -146,12 +163,8 @@ class _LibraryPageState
       SnackBar(
         content: Text(
           deleted
-              ? 'Книга удалена'
-              : (
-              viewModel
-                  .errorMessage ??
-                  'Не удалось удалить'
-          ),
+              ? context.tr('Книга удалена')
+              : context.uiMessage(viewModel.errorMessage ?? 'Не удалось удалить'),
         ),
       ),
     );
@@ -166,6 +179,7 @@ class _LibraryPageState
       delegate:
       _BookSearchDelegate(
         books: books,
+        searchFieldLabel: context.tr('Название или автор'),
       ),
     );
 
@@ -204,7 +218,7 @@ class _LibraryPageState
               return _LoadError(
                 message:
                 viewModel.errorMessage ??
-                    'Ошибка загрузки',
+                    context.tr('Ошибка загрузки'),
                 onRetry:
                 viewModel.loadBooks,
               );
@@ -274,7 +288,7 @@ class _LibraryPageState
 
                     _SectionHeader(
                       title:
-                      'Продолжить чтение',
+                      context.tr('Продолжить чтение'),
                       trailing:
                       '${viewModel.continueReadingBooks.length}',
                     ),
@@ -334,8 +348,8 @@ class _LibraryPageState
                     height: 28,
                   ),
 
-                  const _SectionHeader(
-                    title: 'Книги',
+                  _SectionHeader(
+                    title: context.tr('Книги'),
                   ),
 
                   const SizedBox(
@@ -434,14 +448,14 @@ class _Header
       children: [
         Expanded(
           child: Text(
-            'Моя библиотека',
+            context.tr('Моя библиотека'),
             style: theme
                 .textTheme
                 .headlineLarge,
           ),
         ),
         IconButton(
-          tooltip: 'Поиск',
+          tooltip: context.tr('Поиск'),
           onPressed: onSearch,
           icon: const Icon(
             Icons.search_rounded,
@@ -450,7 +464,7 @@ class _Header
         const SizedBox(width: 4),
         IconButton.filled(
           tooltip:
-          'Импортировать EPUB',
+          context.tr('Импортировать EPUB'),
           onPressed: onImport,
           style:
           IconButton.styleFrom(
@@ -492,12 +506,12 @@ class _LibrarySummary
       padding:
       const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius:
         BorderRadius.circular(22),
         border: Border.all(
           color:
-          AppTheme.outline,
+          Theme.of(context).colorScheme.outline,
         ),
       ),
       child: Row(
@@ -509,7 +523,7 @@ class _LibrarySummary
                   value:
                   '${viewModel.books.length}',
                   label:
-                  'книг в библиотеке',
+                  context.tr('книг в библиотеке'),
                 ),
                 const SizedBox(
                   width: 24,
@@ -518,7 +532,7 @@ class _LibrarySummary
                   value:
                   '${viewModel.readingBooks.length}',
                   label:
-                  'читаю сейчас',
+                  context.tr('читаю сейчас'),
                 ),
               ],
             ),
@@ -538,7 +552,7 @@ class _LibrarySummary
                       .colorScheme
                       .surfaceContainerHighest,
                   color:
-                  AppTheme.primary,
+                  theme.colorScheme.primary,
                 ),
                 Text(
                   '${(progress * 100).round()}%',
@@ -661,14 +675,14 @@ class _ImportBanner
                 width: 14,
               ),
 
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment:
                   CrossAxisAlignment
                       .start,
                   children: [
                     Text(
-                      'Импортировать книгу',
+                      context.tr('Импортировать книгу'),
                       style: TextStyle(
                         color:
                         Colors.white,
@@ -682,7 +696,7 @@ class _ImportBanner
                       height: 2,
                     ),
                     Text(
-                      'Добавьте EPUB с устройства',
+                      context.tr('Добавьте EPUB с устройства'),
                       style: TextStyle(
                         color:
                         Color(
@@ -776,7 +790,7 @@ class _FilterBar
       runSpacing: 8,
       children: [
         _FilterChip(
-          label: 'Все',
+          label: context.tr('Все'),
           selected:
           selected ==
               LibraryFilter.all,
@@ -787,7 +801,7 @@ class _FilterBar
         ),
         _FilterChip(
           label:
-          'Избранное ($favoriteCount)',
+          context.tr('Избранное ({0})', [favoriteCount]),
           selected:
           selected ==
               LibraryFilter
@@ -799,7 +813,7 @@ class _FilterBar
         ),
         _FilterChip(
           label:
-          'Читаю ($readingCount)',
+          context.tr('Читаю ({0})', [readingCount]),
           selected:
           selected ==
               LibraryFilter.reading,
@@ -870,7 +884,7 @@ class _EmptyLibrary
             height: 14,
           ),
           Text(
-            'Библиотека пуста',
+            context.tr('Библиотека пуста'),
             style: theme
                 .textTheme
                 .titleLarge,
@@ -879,7 +893,7 @@ class _EmptyLibrary
             height: 7,
           ),
           Text(
-            'Импортируйте первую EPUB-книгу, чтобы начать чтение.',
+            context.tr('Импортируйте первую EPUB-книгу, чтобы начать чтение.'),
             textAlign:
             TextAlign.center,
             style: theme
@@ -900,8 +914,8 @@ class _EmptyLibrary
               Icons.add_rounded,
             ),
             label:
-            const Text(
-              'Добавить книгу',
+            Text(
+              context.tr('Добавить книгу'),
             ),
           ),
         ],
@@ -926,13 +940,13 @@ class _EmptyFilter
     final message =
     switch (filter) {
       LibraryFilter.favorites =>
-      'В избранном пока нет книг',
+      context.tr('В избранном пока нет книг'),
 
       LibraryFilter.reading =>
-      'Сейчас нет начатых книг',
+      context.tr('Сейчас нет начатых книг'),
 
       LibraryFilter.all =>
-      'Книг пока нет',
+      context.tr('Книг пока нет'),
     };
 
     return Padding(
@@ -942,7 +956,7 @@ class _EmptyFilter
       ),
       child: Center(
         child: Text(
-          message,
+          context.uiMessage(message),
           style: theme
               .textTheme
               .bodyMedium
@@ -981,7 +995,7 @@ class _LoadError
           MainAxisSize.min,
           children: [
             Text(
-              message,
+              context.uiMessage(message),
               textAlign:
               TextAlign.center,
             ),
@@ -991,8 +1005,8 @@ class _LoadError
             FilledButton(
               onPressed: onRetry,
               child:
-              const Text(
-                'Повторить',
+              Text(
+                context.tr('Повторить'),
               ),
             ),
           ],
@@ -1005,14 +1019,13 @@ class _LoadError
 class _BookSearchDelegate
     extends SearchDelegate<Book?> {
   _BookSearchDelegate({
+    required super.searchFieldLabel,
     required this.books,
   });
 
   final List<Book> books;
 
-  @override
-  String get searchFieldLabel =>
-      'Название или автор';
+
 
   @override
   ThemeData appBarTheme(
@@ -1023,11 +1036,11 @@ class _BookSearchDelegate
 
     return base.copyWith(
       scaffoldBackgroundColor:
-      AppTheme.background,
+      Theme.of(context).scaffoldBackgroundColor,
       appBarTheme:
       base.appBarTheme.copyWith(
         backgroundColor:
-        AppTheme.background,
+        Theme.of(context).scaffoldBackgroundColor,
       ),
       inputDecorationTheme:
       const InputDecorationTheme(
@@ -1124,9 +1137,9 @@ class _BookSearchDelegate
     );
 
     if (results.isEmpty) {
-      return const Center(
+      return Center(
         child: Text(
-          'Ничего не найдено',
+          context.tr('Ничего не найдено'),
         ),
       );
     }

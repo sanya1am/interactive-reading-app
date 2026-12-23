@@ -29,6 +29,11 @@ class AccountViewModel extends ChangeNotifier {
     (user) => _user = user,
   );
 
+  Future<bool> updateProfile(String displayName) => _run(
+    () => _actions.updateProfile(displayName.trim()),
+    (user) => _user = user,
+  );
+
   Future<bool> signOut() =>
       _run(_actions.signOut, (_) => _user = null);
 

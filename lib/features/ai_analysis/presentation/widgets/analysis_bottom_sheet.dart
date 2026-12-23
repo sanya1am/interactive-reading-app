@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../../../app/strings.dart';
 import 'package:provider/provider.dart';
 
-import '../../../../app/theme/app_theme.dart';
+import '../../../../app/di/injection.dart';
+import '../../data/models/text_analysis_request_model.dart';
+import 'illustration_panel.dart';
+import 'translation_heart.dart';
 import '../viewmodels/ai_analysis_view_model.dart';
 
 class AnalysisBottomSheet
@@ -10,8 +14,16 @@ class AnalysisBottomSheet
     super.key,
     required this.selectedText,
     required this.onRetry,
+    required this.sourceTitle,
+    required this.sourceAuthor,
+    required this.sourceId,
+    required this.passage,
   });
 
+  final String sourceTitle;
+  final String sourceAuthor;
+  final String? sourceId;
+  final String passage;
   final String selectedText;
 
   final VoidCallback onRetry;
@@ -26,7 +38,7 @@ class AnalysisBottomSheet
 
     return SafeArea(
       top: false,
-      child: Padding(
+      child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           22,
           6,
@@ -49,7 +61,7 @@ class AnalysisBottomSheet
                 decoration:
                 BoxDecoration(
                   color:
-                  AppTheme.outline,
+                  Theme.of(context).colorScheme.outline,
                   borderRadius:
                   BorderRadius
                       .circular(
@@ -64,7 +76,7 @@ class AnalysisBottomSheet
             ),
 
             Text(
-              'Разбор фразы',
+              context.tr('Разбор фразы'),
               style:
               theme.textTheme
                   .titleLarge,
@@ -93,7 +105,7 @@ class AnalysisBottomSheet
                 border:
                 Border.all(
                   color:
-                  AppTheme.outline,
+                  Theme.of(context).colorScheme.outline,
                 ),
               ),
               child: Text(
@@ -115,6 +127,20 @@ class AnalysisBottomSheet
               height: 20,
             ),
 
+            if (viewModel.status == AiAnalysisStatus.success)
+              TranslationHeart(
+                key: ObjectKey(viewModel.analysis),
+                repository: sl.dictionary,
+                phrase: (
+                  text: selectedText,
+                  context: passage,
+                  translation: viewModel.analysis!.translation,
+                  explanation: viewModel.analysis!.explanation,
+                  title: sourceTitle,
+                  author: sourceAuthor,
+                  bookId: sourceId,
+                ),
+              ),
             switch (
             viewModel.status) {
               AiAnalysisStatus.idle ||
@@ -138,7 +164,7 @@ class AnalysisBottomSheet
                     message:
                     viewModel
                         .errorMessage ??
-                        'Неизвестная ошибка',
+                        context.tr('Неизвестная ошибка'),
                     retryAfterSeconds:
                     viewModel
                         .retryAfterSeconds,
@@ -146,6 +172,19 @@ class AnalysisBottomSheet
                     onRetry,
                   ),
             },
+            if (viewModel.status == AiAnalysisStatus.success) ...[
+              const SizedBox(height: 16),
+              IllustrationPanel(
+                key: ObjectKey(viewModel.analysis!.translation),
+                api: sl.illustrations,
+                request: TextAnalysisRequestModel(
+                  selectedText: selectedText,
+                  context: passage,
+                  book: sourceTitle,
+                  author: sourceAuthor,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -161,7 +200,7 @@ class _LoadingState
   Widget build(
       BuildContext context,
       ) {
-    return const Padding(
+    return Padding(
       padding:
       EdgeInsets.symmetric(
         vertical: 28,
@@ -174,7 +213,7 @@ class _LoadingState
             CircularProgressIndicator(),
             SizedBox(height: 14),
             Text(
-              'Анализируем фразу в контексте…',
+              context.tr('Анализируем фразу в контексте…'),
             ),
           ],
         ),
@@ -206,13 +245,13 @@ class _SuccessState
       CrossAxisAlignment.start,
       children: [
         Text(
-          'Перевод',
+          context.tr('Перевод'),
           style: theme
               .textTheme
               .labelLarge
               ?.copyWith(
             color:
-            AppTheme.primary,
+            Theme.of(context).colorScheme.primary,
             fontWeight:
             FontWeight.w700,
           ),
@@ -237,13 +276,13 @@ class _SuccessState
         const SizedBox(height: 20),
 
         Text(
-          'Смысл в контексте',
+          context.tr('Смысл в контексте'),
           style: theme
               .textTheme
               .labelLarge
               ?.copyWith(
             color:
-            AppTheme.primary,
+            Theme.of(context).colorScheme.primary,
             fontWeight:
             FontWeight.w700,
           ),
@@ -292,7 +331,7 @@ class _ErrorState
         CrossAxisAlignment.start,
         children: [
           Text(
-            message,
+            context.uiMessage(message),
             style:
             Theme.of(context)
                 .textTheme
@@ -305,8 +344,7 @@ class _ErrorState
               height: 6,
             ),
             Text(
-              'Повторный запрос доступен через '
-                  '$retryAfterSeconds сек.',
+              context.tr('Повторный запрос доступен через ') + context.tr('{0} сек.', [retryAfterSeconds]),
               style:
               Theme.of(context)
                   .textTheme
@@ -324,8 +362,8 @@ class _ErrorState
               Icons.refresh_rounded,
             ),
             label:
-            const Text(
-              'Повторить',
+            Text(
+              context.tr('Повторить'),
             ),
           ),
         ],

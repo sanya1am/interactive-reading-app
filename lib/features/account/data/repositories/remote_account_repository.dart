@@ -22,6 +22,44 @@ class RemoteAccountRepository implements AccountRepository {
   static const _sessionKey = 'account_session_v1';
   AccountUser? _user;
   String? _accessToken;
+  Future<AccountUser?>? _refreshing;
+
+  String? get accountEmail => _user?.email;
+
+  Future<Object?> accountRequest(
+    String method,
+    String path, {
+    required String owner,
+    Map<String, dynamic>? data,
+    String? operationId,
+    int? revision,
+  }) async {
+    _checkTransport();
+    Future<Object?> send() {
+      if (_accessToken == null || owner != accountEmail) {
+        throw const NetworkFailure('Войдите в аккаунт повторно');
+      }
+      return _request(method, path, bearer: _accessToken, data: data,
+          operationId: operationId, revision: revision);
+    }
+
+    final previous = _accessToken;
+    try {
+      return await send();
+    } on DioException catch (error) {
+      final body = error.response?.data;
+      if (error.response?.statusCode != 401 ||
+          (body is Map && body['code'].toString().startsWith('APP_CHECK_')) ||
+          owner != accountEmail) {
+        rethrow;
+      }
+      if (_accessToken == previous) await _refresh();
+      return send();
+    }
+  }
+
+  Future<AccountUser?> _refresh() =>
+      _refreshing ??= _restore().whenComplete(() => _refreshing = null);
 
   @override
   Future<Result<AccountUser>> signIn(String email, String password) =>
@@ -73,7 +111,10 @@ class RemoteAccountRepository implements AccountRepository {
   @override
   Future<Result<AccountUser?>> getCurrentUser() => _run(() async {
     if (_user != null) return _user;
+    return _refresh();
+  });
 
+  Future<AccountUser?> _restore() async {
     final stored = await _readSession();
     if (stored == null) return null;
     _checkTransport();
@@ -89,10 +130,15 @@ class RemoteAccountRepository implements AccountRepository {
       operationId: operationId,
     );
     return _saveSession(reply);
-  });
+  }
 
   @override
   Future<Result<void>> signOut() => _run(() async {
+    try {
+      await _refreshing;
+    } catch (_) {
+      // The server also accepts the last access token for logout.
+    }
     final stored = await _readSession();
     final token = _accessToken ?? stored?.token;
     if (token != null) {
@@ -130,8 +176,21 @@ class RemoteAccountRepository implements AccountRepository {
     }
     await _writeSession(refresh);
     _accessToken = access;
-    return _user = AccountUser(email: email);
+    return _user = AccountUser(email: email, displayName: profile['displayName'] as String?);
   }
+
+  @override
+  Future<Result<AccountUser>> updateProfile(String displayName) => _run(() async {
+    final owner = accountEmail;
+    if (owner == null) throw const NetworkFailure('Войдите в аккаунт повторно');
+    final profile = await accountRequest(
+      'PATCH', '/api/v1/me', owner: owner, data: {'displayName': displayName},
+    );
+    if (owner != accountEmail || profile is! Map || profile['email'] != owner) {
+      throw const ParsingFailure('Некорректный ответ сервера');
+    }
+    return _user = AccountUser(email: owner, displayName: profile['displayName'] as String?);
+  });
 
   void _checkTransport() {
     final uri = Uri.tryParse(_dio.options.baseUrl);
@@ -143,7 +202,8 @@ class RemoteAccountRepository implements AccountRepository {
   Future<Object?> _request(
     String method,
     String path, {
-    Map<String, String>? data,
+    Map<String, dynamic>? data,
+    int? revision,
     String? bearer,
     String? operationId,
   }) async {
@@ -159,6 +219,7 @@ class RemoteAccountRepository implements AccountRepository {
             'X-Firebase-AppCheck': token,
             if (bearer != null) 'Authorization': 'Bearer $bearer',
             'Idempotency-Key': ?operationId,
+            if (revision != null) 'If-Match': '"$revision"',
           },
         ),
       );

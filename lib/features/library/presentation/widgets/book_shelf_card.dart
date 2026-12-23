@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../../../../app/strings.dart';
 
 import '../../domain/entities/book.dart';
 
@@ -47,8 +48,8 @@ class BookShelfCard extends StatelessWidget {
                     child: IconButton(
                       visualDensity: VisualDensity.compact,
                       tooltip: book.isFavorite
-                          ? 'Убрать из избранного'
-                          : 'В избранное',
+                          ? context.tr('Убрать из избранного')
+                          : context.tr('В избранное'),
                       onPressed: onFavorite,
                       icon: Icon(
                         book.isFavorite
@@ -88,7 +89,7 @@ class BookShelfCard extends StatelessWidget {
               child: Text(
                 book.author?.trim().isNotEmpty == true
                     ? book.author!
-                    : 'Автор не указан',
+                    : context.tr('Автор не указан'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(

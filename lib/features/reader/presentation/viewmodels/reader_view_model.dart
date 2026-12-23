@@ -41,10 +41,13 @@ class ReaderViewModel
   String? _selectedText;
   String? _selectedCfi;
 
-  bool _savingProgress = false;
+  Future<void>? _savingProgress;
+  bool _saveRequestedWhileBusy = false;
+  bool _userNavigated = false;
 
-  bool _saveRequestedWhileBusy =
-  false;
+  void onPageTurn() {
+    _userNavigated = true;
+  }
 
   ReaderStatus get status => _status;
 
@@ -83,6 +86,7 @@ class ReaderViewModel
     _document = null;
 
     _viewerLoaded = false;
+    _userNavigated = false;
 
     _selectedText = null;
     _selectedCfi = null;
@@ -158,12 +162,12 @@ class ReaderViewModel
   Future<void> onRelocated({
     required double progress,
     required String startCfi,
+    bool locationsReady = true,
   }) async {
-    final safeProgress =
-    progress.isFinite
-        ? progress
-        .clamp(0.0, 1.0)
-        .toDouble()
+    // Before indexing, the viewer may report the cover during restoration.
+    if (!locationsReady && !_userNavigated) return;
+    final safeProgress = locationsReady && progress.isFinite
+        ? progress.clamp(0.0, 1.0).toDouble()
         : _progress;
 
     final safeCfi =
@@ -227,36 +231,30 @@ class ReaderViewModel
     notifyListeners();
   }
 
-  Future<void>
-  _persistProgress() async {
+  Future<void> _persistProgress() {
+    final active = _savingProgress;
+    if (active != null) {
+      _saveRequestedWhileBusy = true;
+      return active;
+    }
     final document = _document;
+    if (document == null) return Future.value();
+    return _savingProgress = _saveLatest(document);
+  }
 
-    if (document == null) {
-      return;
+  Future<void> _saveLatest(ReaderDocument document) async {
+    try {
+      do {
+        _saveRequestedWhileBusy = false;
+        await updateReadingProgressUseCase(
+          bookId: document.bookId,
+          progress: _progress,
+          lastCfi: _currentCfi,
+        );
+      } while (_saveRequestedWhileBusy);
+    } finally {
+      _savingProgress = null;
     }
-
-    if (_savingProgress) {
-      _saveRequestedWhileBusy =
-      true;
-
-      return;
-    }
-
-    do {
-      _saveRequestedWhileBusy =
-      false;
-
-      _savingProgress = true;
-
-      await updateReadingProgressUseCase(
-        bookId: document.bookId,
-        progress: _progress,
-        lastCfi: _currentCfi,
-      );
-
-      _savingProgress = false;
-    } while (
-    _saveRequestedWhileBusy);
   }
 
   Future<void>

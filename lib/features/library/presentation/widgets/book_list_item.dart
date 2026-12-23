@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../../../../app/strings.dart';
 
 import '../../domain/entities/book.dart';
 
@@ -92,7 +93,7 @@ class BookListItem
                             .isNotEmpty ==
                             true
                             ? book.author!
-                            : 'Автор не указан',
+                            : context.tr('Автор не указан'),
                         maxLines: 1,
                         overflow:
                         TextOverflow
@@ -114,7 +115,7 @@ class BookListItem
                           Text(
                             progressPercent ==
                                 0
-                                ? 'Не начато'
+                                ? context.tr('Не начато')
                                 : '$progressPercent%',
                             style: theme
                                 .textTheme
@@ -166,8 +167,8 @@ class BookListItem
                   IconButton(
                     tooltip:
                     book.isFavorite
-                        ? 'Убрать из избранного'
-                        : 'В избранное',
+                        ? context.tr('Убрать из избранного')
+                        : context.tr('В избранное'),
                     onPressed:
                     onFavorite,
                     icon: Icon(
@@ -188,7 +189,7 @@ class BookListItem
                   ),
                   PopupMenuButton<
                       String>(
-                    tooltip: 'Ещё',
+                    tooltip: context.tr('Ещё'),
                     onSelected: (
                         value,
                         ) {
@@ -199,7 +200,7 @@ class BookListItem
                     },
                     itemBuilder:
                         (context) =>
-                    const [
+                    [
                       PopupMenuItem(
                         value:
                         'delete',
@@ -213,7 +214,7 @@ class BookListItem
                               width: 10,
                             ),
                             Text(
-                              'Удалить',
+                              context.tr('Удалить'),
                             ),
                           ],
                         ),

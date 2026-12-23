@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../../features/ai_analysis/data/datasources/illustration_api.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,6 +22,7 @@ import '../../features/ai_analysis/presentation/viewmodels/ai_analysis_view_mode
 import '../../features/library/data/datasources/epub_file_datasource.dart';
 import '../../features/library/data/datasources/library_local_datasource.dart';
 import '../../features/library/data/repositories/library_repository_impl.dart';
+import '../../features/library/data/repositories/library_sync.dart';
 import '../../features/library/domain/repositories/library_repository.dart';
 import '../../features/library/domain/usecases/delete_book.dart';
 import '../../features/library/domain/usecases/get_books.dart';
@@ -34,6 +36,9 @@ import '../../features/reader/data/repositories/reader_repository_impl.dart';
 import '../../features/reader/domain/repositories/reader_repository.dart';
 import '../../features/reader/domain/usecases/open_book.dart';
 import '../../features/reader/presentation/viewmodels/reader_view_model.dart';
+
+import '../../features/ai_analysis/data/repositories/saved_translations.dart';
+import '../../features/ai_analysis/domain/repositories/translation_repository.dart';
 
 class ServiceLocator {
   ServiceLocator._();
@@ -54,12 +59,33 @@ class ServiceLocator {
 
   late final Dio rawDio;
   late final Dio dio;
+  late final IllustrationApi illustrations = IllustrationApi(dio);
 
   late final LibraryLocalDataSource
   libraryLocalDataSource;
 
   late final EpubFileDataSource
   epubFileDataSource;
+
+  late final TranslationRepository guestDictionary = SavedTranslations(preferences, null);
+  String? _dictionaryOwner;
+  TranslationRepository? _dictionary;
+
+  TranslationRepository get dictionary {
+    final api = librarySync.api;
+    if (_dictionaryOwner != api?.owner) {
+      _dictionaryOwner = api?.owner;
+      _dictionary = api == null ? null : SavedTranslations(preferences, api);
+    }
+    return _dictionary ?? guestDictionary;
+  }
+
+  late final LibrarySync librarySync = LibrarySync(
+    preferences,
+    accountRepository.accountRequest,
+    () => accountRepository.accountEmail,
+    libraryLocalDataSource,
+  );
 
   late final LibraryRepository
   libraryRepository;
@@ -87,14 +113,14 @@ class ServiceLocator {
   late final OpenBook openBook;
   late final AnalyzeText analyzeText;
 
-  late final AccountRepository _accountRepository = RemoteAccountRepository(
+  late final RemoteAccountRepository accountRepository = RemoteAccountRepository(
     rawDio,
     appCheckService,
     secureStorage,
   );
 
   AccountViewModel createAccountViewModel({AccountRepository? repository}) =>
-      AccountViewModel(AccountActions(repository ?? _accountRepository));
+      AccountViewModel(AccountActions(repository ?? accountRepository));
 
   bool _initialized = false;
 
@@ -150,6 +176,7 @@ class ServiceLocator {
 
     libraryRepository =
         LibraryRepositoryImpl(
+          sync: librarySync,
           localDataSource:
           libraryLocalDataSource,
           epubFileDataSource:
@@ -215,6 +242,7 @@ class ServiceLocator {
   LibraryViewModel
   createLibraryViewModel() {
     return LibraryViewModel(
+      reading: librarySync,
       getBooks: getBooks,
       importBook: importBook,
       deleteBook: deleteBook,

@@ -7,6 +7,8 @@ import 'app/app.dart';
 import 'app/di/injection.dart';
 import 'firebase_options.dart';
 
+const _androidAppCheckDebugToken = String.fromEnvironment('APP_CHECK_DEBUG_TOKEN');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -15,9 +17,19 @@ Future<void> main() async {
     DefaultFirebaseOptions.currentPlatform,
   );
 
+  if (kDebugMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    debugPrint(_androidAppCheckDebugToken.trim().isEmpty
+        ? 'App Check: using the device debug token (APP_CHECK_DEBUG_TOKEN is missing)'
+        : 'App Check: using the configured Android debug token');
+  }
+
   await FirebaseAppCheck.instance.activate(
     providerAndroid: kDebugMode
-        ? const AndroidDebugProvider()
+        ? const AndroidDebugProvider(
+            debugToken: _androidAppCheckDebugToken == ''
+                ? null
+                : _androidAppCheckDebugToken,
+          )
         : const AndroidPlayIntegrityProvider(),
 
     providerApple: kDebugMode

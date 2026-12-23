@@ -9,6 +9,7 @@ class DemoAccountRepository implements AccountRepository {
   DemoAccountRepository({required this.enabled});
 
   final bool enabled;
+  final _names = <String, String>{};
   final _accounts = <String, int>{};
   final _salt = Random.secure().nextInt(1 << 30);
   AccountUser? _currentUser;
@@ -38,8 +39,16 @@ class DemoAccountRepository implements AccountRepository {
     return _setCurrentUser(email);
   }
 
+  @override
+  Future<Result<AccountUser>> updateProfile(String displayName) async {
+    final email = _currentUser?.email;
+    if (email == null) return const Error(_unavailable);
+    _names[email] = displayName;
+    return _setCurrentUser(email);
+  }
+
   Result<AccountUser> _setCurrentUser(String email) {
-    final user = AccountUser(email: email);
+    final user = AccountUser(email: email, displayName: _names[email]);
     _currentUser = user;
     return Success(user);
   }

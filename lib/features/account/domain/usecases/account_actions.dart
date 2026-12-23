@@ -13,6 +13,9 @@ class AccountActions {
   Future<Result<AccountUser>> signUp(String email, String password) =>
       _repository.signUp(email, password);
 
+  Future<Result<AccountUser>> updateProfile(String displayName) =>
+      _repository.updateProfile(displayName);
+
   Future<Result<void>> signOut() => _repository.signOut();
 
   Future<Result<AccountUser?>> getCurrentUser() => _repository.getCurrentUser();

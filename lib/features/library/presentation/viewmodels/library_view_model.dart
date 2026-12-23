@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../domain/entities/book.dart';
+import '../../domain/repositories/reading_repository.dart';
 import '../../domain/usecases/delete_book.dart';
 import '../../domain/usecases/get_books.dart';
 import '../../domain/usecases/import_book.dart';
@@ -23,6 +24,7 @@ enum LibraryFilter {
 class LibraryViewModel
     extends ChangeNotifier {
   LibraryViewModel({
+    required this.reading,
     required GetBooks getBooks,
     required ImportBook importBook,
     required DeleteBook deleteBook,
@@ -31,6 +33,15 @@ class LibraryViewModel
         importBookUseCase = importBook,
         deleteBookUseCase = deleteBook,
         setFavoriteUseCase = setFavorite;
+
+  final ReadingRepository reading;
+
+  Future<Book> syncBook(Book book, {bool open = false, bool useServer = false}) async {
+    final updated = await reading.connect(book, open: open, useServer: useServer);
+    _books = [for (final item in _books) item.id == book.id ? updated : item];
+    notifyListeners();
+    return updated;
+  }
 
   final GetBooks getBooksUseCase;
   final ImportBook importBookUseCase;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../app/strings.dart';
 import 'package:provider/provider.dart';
 
 import '../viewmodels/account_view_model.dart';
@@ -40,11 +41,11 @@ class _AccountFormPageState extends State<AccountFormPage> {
   Widget build(BuildContext context) {
     final account = context.watch<AccountViewModel>();
     final registration = widget.registration;
-    final title = registration ? 'Создать аккаунт' : 'Войти';
+    final title = registration ? context.tr('Создать аккаунт') : context.tr('Войти');
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: Text(registration ? 'Регистрация' : 'Вход')),
+      appBar: AppBar(title: Text(registration ? context.tr('Регистрация') : context.tr('Вход'))),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -70,7 +71,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
                         validator: (value) => RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
                                 .hasMatch(value?.trim() ?? '')
                             ? null
-                            : 'Введите корректный email',
+                            : context.tr('Введите корректный email'),
                       ),
                       const SizedBox(height: 16),
                       TextFormField(
@@ -87,9 +88,9 @@ class _AccountFormPageState extends State<AccountFormPage> {
                             : TextInputAction.done,
                         onFieldSubmitted: registration ? null : (_) => _submit(account),
                         decoration: InputDecoration(
-                          labelText: 'Пароль',
+                          labelText: context.tr('Пароль'),
                           suffixIcon: IconButton(
-                            tooltip: _obscurePassword ? 'Показать пароль' : 'Скрыть пароль',
+                            tooltip: _obscurePassword ? context.tr('Показать пароль') : context.tr('Скрыть пароль'),
                             onPressed: () => setState(() {
                               _obscurePassword = !_obscurePassword;
                             }),
@@ -97,9 +98,9 @@ class _AccountFormPageState extends State<AccountFormPage> {
                           ),
                         ),
                         validator: (value) {
-                          if (value == null || value.isEmpty) return 'Введите пароль';
+                          if (value == null || value.isEmpty) return context.tr('Введите пароль');
                           if (registration && value.length < 8) {
-                            return 'Минимум 8 символов';
+                            return context.tr('Минимум 8 символов');
                           }
                           return null;
                         },
@@ -114,22 +115,22 @@ class _AccountFormPageState extends State<AccountFormPage> {
                           enableSuggestions: false,
                           textInputAction: TextInputAction.done,
                           onFieldSubmitted: (_) => _submit(account),
-                          decoration: const InputDecoration(labelText: 'Повторите пароль'),
+                          decoration: InputDecoration(labelText: context.tr('Повторите пароль')),
                           validator: (value) =>
-                              value == _password.text ? null : 'Пароли не совпадают',
+                              value == _password.text ? null : context.tr('Пароли не совпадают'),
                         ),
                       ],
                       if (account.errorMessage case final message?) ...[
                         const SizedBox(height: 16),
                         Semantics(
                           liveRegion: true,
-                          child: Text(message, style: TextStyle(color: theme.colorScheme.error)),
+                          child: Text(context.uiMessage(message), style: TextStyle(color: theme.colorScheme.error)),
                         ),
                       ],
                       const SizedBox(height: 24),
                       FilledButton(
                         onPressed: account.busy ? null : () => _submit(account),
-                        child: Text(account.busy ? 'Подождите…' : title),
+                        child: Text(account.busy ? context.tr('Подождите…') : title),
                       ),
                       TextButton(
                         onPressed: account.busy ? null : () {
@@ -140,7 +141,7 @@ class _AccountFormPageState extends State<AccountFormPage> {
                             ),
                           );
                         },
-                        child: Text(registration ? 'Уже есть аккаунт? Войти' : 'Создать аккаунт'),
+                        child: Text(registration ? context.tr('Уже есть аккаунт? Войти') : context.tr('Создать аккаунт')),
                       ),
                     ],
                   ),

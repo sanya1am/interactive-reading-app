@@ -2,17 +2,19 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../../../../app/strings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_epub_viewer/flutter_epub_viewer.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../app/di/injection.dart';
-import '../../../../app/theme/app_theme.dart';
 import '../../../ai_analysis/presentation/viewmodels/ai_analysis_view_model.dart';
 import '../../../ai_analysis/presentation/widgets/analysis_bottom_sheet.dart';
 import '../../../library/domain/entities/book.dart';
 import '../../domain/entities/reader_document.dart';
+import '../../domain/sentence.dart';
 import '../viewmodels/reader_view_model.dart';
+import '../widgets/reader_tutorial.dart';
 
 class ReaderPage extends StatelessWidget {
   const ReaderPage({
@@ -51,23 +53,34 @@ class _ReaderViewState extends State<_ReaderView> {
   EpubSource? _epubSource;
   String? _epubSourcePath;
 
-  static const _translationHintKey = 'reader_translation_hint_seen';
-  bool _showTranslationHint =
-      !(sl.preferences.getBool(_translationHintKey) ?? false);
+  static const _tutorialKey = 'reader_tutorial_v2_seen';
+  bool _tutorialOpen = false;
   bool _selectionAtBottom = false;
   String? _sentence;
   String? _sentenceMessage;
   bool _findingSentence = false;
   int _selectionVersion = 0;
+  PointerDownEvent? _outsideDown;
 
-  void _dismissTranslationHint() {
-    if (!_showTranslationHint) return;
-    setState(() => _showTranslationHint = false);
-    unawaited(sl.preferences.setBool(_translationHintKey, true));
+  Future<void> _showTutorial({bool replay = false}) async {
+    if (!mounted || _tutorialOpen || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!replay && sl.preferences.getBool(_tutorialKey) == true) return;
+    _tutorialOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const ReaderTutorial(),
+      );
+      await sl.preferences.setBool(_tutorialKey, true);
+    } finally {
+      _tutorialOpen = false;
+    }
   }
 
   void _resetSentence() {
     _selectionVersion++;
+    _outsideDown = null;
     _sentence = null;
     _sentenceMessage = null;
     _findingSentence = false;
@@ -75,6 +88,7 @@ class _ReaderViewState extends State<_ReaderView> {
 
   Future<void> _selectSentence(String selection) async {
     final version = _selectionVersion;
+    final cfi = context.read<ReaderViewModel>().selectedCfi;
     setState(() {
       _findingSentence = true;
       _sentenceMessage = null;
@@ -83,7 +97,22 @@ class _ReaderViewState extends State<_ReaderView> {
     String? sentence;
     try {
       final page = await _epubController.extractCurrentPageText();
-      sentence = _sentenceContaining(page.text ?? '', selection);
+      final text = page.text ?? '';
+      sentence = sentenceContaining(text, selection);
+      if (sentence == null && cfi != null) {
+        final parts = cfi.split(',');
+        if (parts.length == 3) {
+          final location = await _epubController.getCurrentLocation();
+          final prefix = await _epubController.extractText(
+            startCfi: location.startCfi,
+            endCfi: '${parts.first}${parts[1]})',
+          );
+          if (prefix.text != null) {
+            sentence = sentenceContaining(text, selection,
+                offset: normalizePassage(prefix.text!).length);
+          }
+        }
+      }
     } catch (_) {
       // The manual selection remains available if page extraction fails.
     }
@@ -93,40 +122,46 @@ class _ReaderViewState extends State<_ReaderView> {
       _findingSentence = false;
       _sentence = sentence;
       if (sentence == null) {
-        _sentenceMessage = 'Не удалось определить предложение. Уточните выделение маркерами.';
+        _sentenceMessage = context.tr('Не удалось определить предложение. Уточните выделение маркерами.');
       }
     });
   }
 
-  String? _sentenceContaining(String page, String selection) {
-    final text = page.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final selected = selection.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (selected.isEmpty) return null;
+  bool _locationsReady = false;
+  double _dragX = 0;
+  bool _savingOnExit = false;
+  int _relocation = 0;
 
-    final offset = text.indexOf(selected);
-    if (offset < 0 || text.indexOf(selected, offset + 1) >= 0) return null;
-
-    final boundary = RegExp(r'''[.!?…]+[»”"’')\]]*(?=\s|$)''');
-    var start = 0;
-    for (final end in boundary.allMatches(text)) {
-      if (end.end <= offset) {
-        start = end.end;
-        continue;
-      }
-      if (end.end < offset + selected.length) return null;
-      return text.substring(start, end.end).trim();
-    }
-    return null;
+  void _clearSelection(ReaderViewModel model) {
+    setState(_resetSentence);
+    model.clearSelection();
+    _epubController.clearSelection();
   }
 
-  bool _restoredByProgress = false;
+  Future<void> _locationsLoaded(ReaderViewModel model, ReaderDocument document) async {
+    if (!mounted || _locationsReady) return;
+    setState(() => _locationsReady = true);
+    if (model.currentCfi == null && document.initialProgress > 0) {
+      _epubController.toProgressPercentage(document.initialProgress);
+      return;
+    }
+    final version = _relocation;
+    try {
+      final current = await _epubController.getCurrentLocation();
+      if (!mounted || version != _relocation) return;
+      if (current.progress == 0 && model.progress > 0) return;
+      await model.onRelocated(progress: current.progress, startCfi: current.startCfi);
+    } catch (_) {
+      // The next relocation supplies the position if the viewer is still loading.
+    }
+  }
   double _fontSize = 16;
 
   EpubSource _sourceFor(String filePath) {
     if (_epubSource == null || _epubSourcePath != filePath) {
       _epubSourcePath = filePath;
       _epubSource = EpubSource.fromFile(File(filePath));
-      _restoredByProgress = false;
+      _locationsReady = false;
     }
 
     return _epubSource!;
@@ -135,23 +170,24 @@ class _ReaderViewState extends State<_ReaderView> {
   Future<void> _showReadingSettings() async {
     var temporaryFontSize = _fontSize;
 
-    await showModalBottomSheet<void>(
+    final replay = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       showDragHandle: true,
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
             return SafeArea(
               top: false,
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(24, 6, 24, 28),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Настройки чтения',
+                      context.tr('Настройки чтения'),
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: 24),
@@ -186,12 +222,20 @@ class _ReaderViewState extends State<_ReaderView> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Размер текста: ${temporaryFontSize.round()}',
+                      context.tr('Размер текста: {0}', [temporaryFontSize.round()]),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context)
                             .colorScheme
                             .onSurfaceVariant,
                       ),
+                    ),
+                    const Divider(height: 24),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.school_outlined),
+                      title: Text(context.tr('Пройти обучение')),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(context, true),
                     ),
                   ],
                 ),
@@ -209,6 +253,7 @@ class _ReaderViewState extends State<_ReaderView> {
     setState(() {
       _fontSize = temporaryFontSize;
     });
+    if (replay == true) await _showTutorial(replay: true);
   }
 
   Future<void> _analyzeSelection(
@@ -257,13 +302,17 @@ class _ReaderViewState extends State<_ReaderView> {
     final sheetFuture = showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       showDragHandle: false,
       builder: (_) {
         return ChangeNotifierProvider<AiAnalysisViewModel>.value(
           value: analysisViewModel,
           child: AnalysisBottomSheet(
             selectedText: selectedText,
+            sourceTitle: document.title,
+            sourceAuthor: document.author ?? '',
+            sourceId: sl.librarySync.serverBookId(document.bookId),
+            passage: requestContext,
             onRetry: () {
               unawaited(sendRequest());
             },
@@ -331,19 +380,37 @@ class _ReaderViewState extends State<_ReaderView> {
         final document = viewModel.document;
 
         return PopScope(
-          canPop: true,
+          canPop: viewModel.selectedText == null &&
+              (document == null || _locationsReady) && !_savingOnExit,
           onPopInvokedWithResult: (didPop, _) async {
+            if (_savingOnExit) return;
+            if (!didPop && viewModel.selectedText != null) {
+              _clearSelection(viewModel);
+              return;
+            }
             if (didPop) {
               await viewModel.saveProgressOnExit();
+              return;
+            }
+
+            // During indexing, finish queued writes before the library reloads.
+            _savingOnExit = true;
+            try {
+              await viewModel.saveProgressOnExit();
+              if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
+                Navigator.of(context).pop();
+              }
+            } finally {
+              _savingOnExit = false;
             }
           },
           child: Scaffold(
-            backgroundColor: AppTheme.background,
+            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
             appBar: AppBar(
               toolbarHeight: 72,
               centerTitle: true,
               leading: IconButton(
-                tooltip: 'Назад',
+                tooltip: context.tr('Назад'),
                 onPressed: () => Navigator.of(context).maybePop(),
                 icon: const Icon(
                   Icons.arrow_back_ios_new_rounded,
@@ -351,7 +418,7 @@ class _ReaderViewState extends State<_ReaderView> {
                 ),
               ),
               title: document == null
-                  ? const Text('Чтение')
+                  ? Text(context.tr('Чтение'))
                   : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -383,7 +450,7 @@ class _ReaderViewState extends State<_ReaderView> {
               ),
               actions: [
                 IconButton(
-                  tooltip: 'Настройки чтения',
+                  tooltip: context.tr('Настройки чтения'),
                   onPressed: document == null ? null : _showReadingSettings,
                   icon: const Text(
                     'Aa',
@@ -398,21 +465,55 @@ class _ReaderViewState extends State<_ReaderView> {
               ],
             ),
             body: switch (viewModel.status) {
-              ReaderStatus.initial || ReaderStatus.loading => const Center(
+              ReaderStatus.initial || ReaderStatus.loading => Center(
                 child: CircularProgressIndicator(),
               ),
               ReaderStatus.error => _ErrorBody(
                 message:
-                viewModel.errorMessage ?? 'Ошибка открытия книги',
+                viewModel.errorMessage ?? context.tr('Ошибка открытия книги'),
               ),
-              ReaderStatus.ready => _buildReader(
-                context,
-                viewModel,
-                document!,
+              ReaderStatus.ready => Listener(
+                onPointerDown: (_) => _dragX = 0,
+                onPointerMove: (event) {
+                  if (_locationsReady || viewModel.selectedText != null) return;
+                  _dragX += event.delta.dx;
+                  if (_dragX.abs() >= 18) viewModel.onPageTurn();
+                },
+                child: _buildReader(context, viewModel, document!),
               ),
             },
           ),
         );
+      },
+    );
+  }
+
+  Brightness? _brightness;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final brightness = Theme.of(context).brightness;
+    if (_brightness != brightness && _locationsReady) {
+      _epubController.updateTheme(theme: _bookTheme());
+    }
+    _brightness = brightness;
+  }
+
+  EpubTheme _bookTheme() {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    return EpubTheme.custom(
+      backgroundDecoration: BoxDecoration(color: theme.scaffoldBackgroundColor),
+      foregroundColor: theme.colorScheme.onSurface,
+      customCss: {
+        'body': {
+          'background-color': dark ? '#171c19' : '#f6f0e6',
+          'color': dark ? '#ede9de' : '#26231f',
+        },
+        '::selection': {
+          'background': dark ? 'rgba(166,215,183,0.38)' : 'rgba(69,107,87,0.28)',
+        },
       },
     );
   }
@@ -430,74 +531,55 @@ class _ReaderViewState extends State<_ReaderView> {
           child: Stack(
             children: [
               Positioned.fill(
-                child: EpubViewer(
-                  epubController: _epubController,
-                  epubSource: source,
-                  initialCfi: document.initialCfi,
-                  displaySettings: EpubDisplaySettings(
-                    flow: EpubFlow.paginated,
-                    spread: EpubSpread.none,
-                    snap: true,
-                    useSnapAnimationAndroid: false,
-                    allowScriptedContent: false,
+                child: _PageViewport(
+                  child: EpubViewer(
+                    epubController: _epubController,
+                    epubSource: source,
+                    initialCfi: document.initialCfi,
+                    displaySettings: EpubDisplaySettings(
+                      theme: _bookTheme(),
+                      flow: EpubFlow.paginated,
+                      spread: EpubSpread.none,
+                      snap: true,
+                      useSnapAnimationAndroid: false,
+                      allowScriptedContent: false,
+                    ),
+                    suppressNativeContextMenu: true,
+                    onEpubLoaded: () {
+                      viewModel.onViewerLoaded();
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        unawaited(_showTutorial());
+                      });
+
+                      _epubController.updateTheme(theme: _bookTheme());
+                    },
+                    onLocationLoaded: () => _locationsLoaded(viewModel, document),
+                    onRelocated: (location) {
+                      _relocation++;
+                      viewModel.onRelocated(
+                        progress: location.progress,
+                        locationsReady: _locationsReady,
+                        startCfi: location.startCfi,
+                      );
+                    },
+                    onSelection: (text, cfi, rect, viewRect) {
+                      setState(() {
+                        _resetSentence();
+                        _selectionAtBottom = rect.center.dy > viewRect.height / 2;
+                      });
+                      viewModel.onTextSelected(text: text, cfi: cfi);
+                    },
+                    onDeselection: () {
+                      setState(_resetSentence);
+                      viewModel.clearSelection();
+                    },
+                    onLoadError: (error) {
+                      viewModel.onViewerError(
+                        error.toString(),
+                      );
+                    },
+                    clearSelectionOnPageChange: true,
                   ),
-                  suppressNativeContextMenu: true,
-                  onEpubLoaded: () {
-                    viewModel.onViewerLoaded();
-
-                    _epubController.updateTheme(
-                      theme: EpubTheme.custom(
-                        customCss: {
-                          '::selection': {
-                            'background': 'rgba(69, 107, 87, 0.28)',
-                          },
-                        },
-                      ),
-                    );
-                  },
-                  onLocationLoaded: () {
-                    if (_restoredByProgress) {
-                      return;
-                    }
-
-                    if (document.initialCfi != null) {
-                      return;
-                    }
-
-                    if (document.initialProgress <= 0) {
-                      return;
-                    }
-
-                    _restoredByProgress = true;
-
-                    _epubController.toProgressPercentage(
-                      document.initialProgress,
-                    );
-                  },
-                  onRelocated: (location) {
-                    viewModel.onRelocated(
-                      progress: location.progress,
-                      startCfi: location.startCfi,
-                    );
-                  },
-                  onSelection: (text, cfi, rect, viewRect) {
-                    _dismissTranslationHint();
-                    setState(() {
-                      _resetSentence();
-                      _selectionAtBottom = rect.center.dy > viewRect.height / 2;
-                    });
-                    viewModel.onTextSelected(text: text, cfi: cfi);
-                  },
-                  onDeselection: () {
-                    setState(_resetSentence);
-                    viewModel.clearSelection();
-                  },
-                  onLoadError: (error) {
-                    viewModel.onViewerError(
-                      error.toString(),
-                    );
-                  },
-                  clearSelectionOnPageChange: true,
                 ),
               ),
               if (viewModel.viewerLoaded && viewModel.selectedText != null)
@@ -508,33 +590,10 @@ class _ReaderViewState extends State<_ReaderView> {
                   bottom: _selectionAtBottom ? null : 8,
                   child: _buildSelectionActions(context, viewModel, document),
                 ),
-              if (viewModel.viewerLoaded && _showTranslationHint)
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 8,
-                  child: Material(
-                    elevation: 3,
-                    borderRadius: BorderRadius.circular(16),
-                    color: Theme.of(context).colorScheme.primaryContainer,
-                    child: ListTile(
-                      leading: const Icon(Icons.translate),
-                      title: const Text('Перевод с объяснением'),
-                      subtitle: const Text(
-                        'Нажмите и удерживайте слово, затем выберите «Перевести».',
-                      ),
-                      trailing: IconButton(
-                        tooltip: 'Закрыть подсказку',
-                        onPressed: _dismissTranslationHint,
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ),
-                ),
               if (!viewModel.viewerLoaded)
-                const Positioned.fill(
+                Positioned.fill(
                   child: ColoredBox(
-                    color: AppTheme.background,
+                    color: Theme.of(context).scaffoldBackgroundColor,
                     child: Center(
                       child: CircularProgressIndicator(),
                     ),
@@ -546,8 +605,16 @@ class _ReaderViewState extends State<_ReaderView> {
         _ReaderBottomBar(
           progress: viewModel.progress,
           progressPercent: viewModel.progressPercent,
-          onPrevious: () => _epubController.prev(),
-          onNext: () => _epubController.next(),
+          onPrevious: () {
+            if (viewModel.selectedText != null) _clearSelection(viewModel);
+            viewModel.onPageTurn();
+            _epubController.prev();
+          },
+          onNext: () {
+            if (viewModel.selectedText != null) _clearSelection(viewModel);
+            viewModel.onPageTurn();
+            _epubController.next();
+          },
         ),
       ],
     );
@@ -560,56 +627,97 @@ class _ReaderViewState extends State<_ReaderView> {
   ) {
     final selection = viewModel.selectedText!;
     final text = _sentence ?? selection;
-    return Material(
-      elevation: 4,
-      borderRadius: BorderRadius.circular(16),
-      color: Theme.of(context).colorScheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_sentence != null)
-              Text(text, maxLines: 3, overflow: TextOverflow.ellipsis),
-            if (_sentenceMessage case final message?) Text(message),
-            Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: _findingSentence
-                      ? null
-                      : () => unawaited(_analyzeSelection(context, document, text)),
-                  icon: const Icon(Icons.translate),
-                  label: const Text('Перевести'),
-                ),
-                TextButton(
-                  onPressed: _findingSentence
-                      ? null
-                      : _sentence == null
-                          ? () => unawaited(_selectSentence(selection))
-                          : () => setState(_resetSentence),
-                  child: Text(_sentence == null
-                      ? 'Всё предложение'
-                      : 'Исходный фрагмент'),
-                ),
-                IconButton(
-                  tooltip: 'Копировать',
-                  onPressed: _findingSentence
-                      ? null
-                      : () {
-                          unawaited(Clipboard.setData(ClipboardData(text: text)));
-                          _epubController.clearSelection();
-                        },
-                  icon: const Icon(Icons.content_copy),
-                ),
-              ],
-            ),
-          ],
+    return TapRegion(
+      onTapOutside: (event) => _outsideDown = event,
+      onTapUpOutside: (event) {
+        final down = _outsideDown;
+        _outsideDown = null;
+        if (down == null || down.pointer != event.pointer) return;
+        if ((event.position - down.position).distance > 12 ||
+            event.timeStamp - down.timeStamp >= const Duration(milliseconds: 500)) {
+          return;
+        }
+        if (viewModel.selectedText != null) _clearSelection(viewModel);
+      },
+      child: Material(
+        elevation: 4,
+        borderRadius: BorderRadius.circular(16),
+        color: Theme.of(context).colorScheme.surface,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_sentence != null)
+                Text(text, maxLines: 3, overflow: TextOverflow.ellipsis),
+              if (_sentenceMessage case final message?) Text(message),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _findingSentence
+                        ? null
+                        : () => unawaited(_analyzeSelection(context, document, text)),
+                    icon: const Icon(Icons.translate),
+                    label: Text(context.tr('Перевести')),
+                  ),
+                  TextButton(
+                    onPressed: _findingSentence
+                        ? null
+                        : _sentence == null
+                            ? () => unawaited(_selectSentence(selection))
+                            : () => setState(_resetSentence),
+                    child: Text(_sentence == null
+                        ? context.tr('Всё предложение')
+                        : context.tr('Исходный фрагмент')),
+                  ),
+                  IconButton(
+                    tooltip: context.tr('Копировать'),
+                    onPressed: _findingSentence
+                        ? null
+                        : () {
+                            unawaited(Clipboard.setData(ClipboardData(text: text)));
+                            _clearSelection(viewModel);
+                          },
+                    icon: const Icon(Icons.content_copy),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
+}
+
+class _PageViewport extends StatelessWidget {
+  const _PageViewport({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      // Keep EPUB column strides integral in both CSS and Android pixels.
+      final max = constraints.maxWidth.floor();
+      var width = max;
+      while (width > max - 16 && width > 0) {
+        final pixels = width * ratio;
+        if ((pixels - pixels.round()).abs() < 0.001) break;
+        width--;
+      }
+      return Center(
+        child: SizedBox(
+          width: width > 0 && width > max - 16 ? width.toDouble() : constraints.maxWidth,
+          height: constraints.maxHeight,
+          child: child,
+        ),
+      );
+    });
   }
 }
 
@@ -635,18 +743,18 @@ class _ReaderBottomBar extends StatelessWidget {
       top: false,
       child: Container(
         padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
-        decoration: const BoxDecoration(
-          color: AppTheme.background,
+        decoration: BoxDecoration(
+          color: Theme.of(context).scaffoldBackgroundColor,
           border: Border(
             top: BorderSide(
-              color: AppTheme.outline,
+              color: Theme.of(context).colorScheme.outline,
             ),
           ),
         ),
         child: Row(
           children: [
             IconButton.filledTonal(
-              tooltip: 'Назад',
+              tooltip: context.tr('Назад'),
               onPressed: onPrevious,
               icon: const Icon(
                 Icons.chevron_left_rounded,
@@ -663,7 +771,7 @@ class _ReaderBottomBar extends StatelessWidget {
                       minHeight: 5,
                       backgroundColor:
                       theme.colorScheme.surfaceContainerHighest,
-                      color: AppTheme.primary,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
                   ),
                   const SizedBox(height: 7),
@@ -679,7 +787,7 @@ class _ReaderBottomBar extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             IconButton.filledTonal(
-              tooltip: 'Далее',
+              tooltip: context.tr('Далее'),
               onPressed: onNext,
               icon: const Icon(
                 Icons.chevron_right_rounded,
@@ -708,13 +816,13 @@ class _ErrorBody extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              message,
+              context.uiMessage(message),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
             FilledButton(
               onPressed: () => Navigator.of(context).maybePop(),
-              child: const Text('Назад'),
+              child: Text(context.tr('Назад')),
             ),
           ],
         ),
